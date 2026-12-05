@@ -29,6 +29,7 @@
     <script src="/static/vendor/DataTables/js/ellipsis.js"></script>
     <script>
         const NODE_URL = {{ node_url|tojson }};
+        function esc(text) { return $('<div>').text(text).html(); }
         function notify(target, message, type) {
             $(target).html('<div class="alert alert-' + type + '">' + $('<div>').text(message).html() + '</div>');
         }

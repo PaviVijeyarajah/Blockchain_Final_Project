@@ -5,7 +5,7 @@
     <meta name="viewport"
           content="width=device-width, user-scalable=no, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0">
     <meta http-equiv="X-UA-Compatible" content="ie=edge">
-    <title>Blockchain Frontend</title>
+    <title>Certificate Blockchain Node</title>
 
     <link rel="stylesheet" href="/static/vendor/bootstrap/css/bootstrap.min.css">
     <link rel="stylesheet" href="/static/vendor/DataTables/css/datatables.min.css">
@@ -17,7 +17,7 @@
 
     <nav class="navbar navbar-expand-lg navbar-dark bg-dark fixed-top">
         <div class="container">
-            <a href="#" class="navbar-brand">Blockchain Frontend</a>
+            <a href="#" class="navbar-brand">Certificate Blockchain Node</a>
 
             <div class="collapse navbar-collapse">
                 <ul class="navbar-nav ml-auto">
@@ -54,6 +54,16 @@
         </div>
 
         <br>
+
+        <div class="row">
+          <label class="col-sm-2">Admin key:</label>
+          <div class="col-sm-10">
+            <input type="password" name="admin_key" id="admin_key" class="form-control" placeholder="node operator secret">
+          </div>
+        </div>
+
+        <br>
+        <div id="message"></div>
 
         <div class="row">
           <div class="col-lg-12 text-center">
@@ -99,8 +109,9 @@
                         document.getElementById('nodes').value = '';
                         window.location.reload();
                     },
-                    error: function(error) {
-                        console.log(error);
+                    error: function(xhr) {
+                        $('#message').html($('<div class="alert alert-danger">').text(
+                            (xhr.responseJSON || {}).message || 'Could not add the node'));
                     }
                 });
             });
@@ -109,11 +120,9 @@
                 url: '/nodes/get',
                 type: 'GET',
                 success: function(response) {
-                    let nodes = '';
-                    for (i=0; i<response['nodes'].length; i++) {
-                        node = "<li><a href=http://" + response['nodes'][i] + ">" + response['nodes'][i] + "</a></li>"
-                        document.getElementById('list_nodes').innerHTML += node;
-                    }
+                    response.nodes.forEach(function (n) {
+                        $('#list_nodes').append($('<li>').append($('<a>').attr('href', 'http://' + n).text(n)));
+                    });
                 },
                 error: function(error) {
                     console.log(error);

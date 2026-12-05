@@ -29,6 +29,10 @@
         </div></div></div>
         <table id="pending_table" class="table table-bordered" cellspacing="0" width="100%"></table>
         <div class="text-center">
+            <div class="form-inline justify-content-center mb-3">
+                <label class="mr-2" for="admin_key">Node admin key:</label>
+                <input type="password" id="admin_key" class="form-control" placeholder="needed to mine">
+            </div>
             <input type="button" id="mine_button" class="btn btn-primary btn-lg" value="Mine">
             <input type="button" id="validate_button" class="btn btn-success btn-lg" value="Validate Chain">
         </div>
@@ -44,14 +48,21 @@
         <table id="chain_table" class="table table-bordered" cellspacing="0" width="100%"></table>
     </div>
 
+    <div class="container">
+        <div class="row"><div class="col-lg-12 text-center"><div class="card-body">
+            <h4 class="card-title">Accredited issuers</h4>
+        </div></div></div>
+        <table id="issuer_table" class="table table-bordered" cellspacing="0" width="100%"></table>
+    </div>
+
     <script src="/static/vendor/jquery/jquery.min.js"></script>
     <script src="/static/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
     <script src="/static/vendor/DataTables/js/datatables.min.js"></script>
     <script src="/static/vendor/DataTables/js/ellipsis.js"></script>
     <script>
+        function esc(text) { return $('<div>').text(text).html(); }
         function notify(message, ok) {
-            $('#message').html('<div class="alert alert-' + (ok ? 'success' : 'danger') + '">' +
-                $('<div>').text(message).html() + '</div>');
+            $('#message').html('<div class="alert alert-' + (ok ? 'success' : 'danger') + '">' + esc(message) + '</div>');
         }
 
         $(function () {
@@ -60,32 +71,37 @@
                 let options = {year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'};
                 response.chain.forEach(function (block) {
                     block.records.forEach(function (r) {
-                        rows.push([count++, r.action, response.issuers[r.issuer_public_key] || r.issuer_public_key,
+                        rows.push([count++, esc(r.action), esc(response.issuers[r.issuer_public_key] || r.issuer_public_key),
                                    r.cert_hash, new Date(block.timestamp * 1000).toLocaleString('en-US', options),
                                    block.block_number]);
                     });
+                });
+                $('#issuer_table').dataTable({
+                    data: Object.keys(response.issuers).map(function (k) { return [esc(response.issuers[k]), k]; }),
+                    columns: [{title: 'Issuer'}, {title: 'Public Key'}],
+                    columnDefs: [{targets: [1], render: $.fn.dataTable.render.ellipsis(40, false, true)}]
                 });
                 $('#chain_table').dataTable({
                     data: rows,
                     columns: [{title: '#'}, {title: 'Action'}, {title: 'Issuer'}, {title: 'Certificate Hash'},
                               {title: 'Timestamp'}, {title: 'Block#'}],
-                    columnDefs: [{targets: [3], render: $.fn.dataTable.render.ellipsis(25)}]
+                    columnDefs: [{targets: [3], render: $.fn.dataTable.render.ellipsis(25, false, true)}]
                 });
             });
 
             $.get('/records/get', function (response) {
                 let rows = response.records.map(function (r, i) {
-                    return [i + 1, r.action, r.issuer_public_key, r.cert_hash];
+                    return [i + 1, esc(r.action), r.issuer_public_key, r.cert_hash];
                 });
                 $('#pending_table').dataTable({
                     data: rows,
                     columns: [{title: '#'}, {title: 'Action'}, {title: 'Issuer Public Key'}, {title: 'Certificate Hash'}],
-                    columnDefs: [{targets: [2, 3], render: $.fn.dataTable.render.ellipsis(25)}]
+                    columnDefs: [{targets: [2, 3], render: $.fn.dataTable.render.ellipsis(25, false, true)}]
                 });
             });
 
             $('#mine_button').click(function () {
-                $.ajax({url: '/mine', type: 'GET',
+                $.ajax({url: '/mine', type: 'GET', headers: {'X-Admin-Key': $('#admin_key').val()},
                     success: function () { window.location.reload(); },
                     error: function (xhr) { notify((xhr.responseJSON || {}).message || 'Mining failed', false); }});
             });

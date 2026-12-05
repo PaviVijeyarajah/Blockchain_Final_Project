@@ -24,7 +24,7 @@
                 let options = {year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'};
                 response.chain.forEach(function (block) {
                     block.records.forEach(function (r) {
-                        rows.push([count++, r.action, response.issuers[r.issuer_public_key] || r.issuer_public_key,
+                        rows.push([count++, esc(r.action), esc(response.issuers[r.issuer_public_key] || r.issuer_public_key),
                                    r.cert_hash, new Date(block.timestamp * 1000).toLocaleString('en-US', options),
                                    block.block_number]);
                     });
@@ -33,7 +33,7 @@
                     destroy: true, data: rows,
                     columns: [{title: '#'}, {title: 'Action'}, {title: 'Issuer'}, {title: 'Certificate Hash'},
                               {title: 'Timestamp'}, {title: 'Block'}],
-                    columnDefs: [{targets: [3], render: $.fn.dataTable.render.ellipsis(25)}]
+                    columnDefs: [{targets: [3], render: $.fn.dataTable.render.ellipsis(25, false, true)}]
                 });
             },
             error: function () { notify('#result', 'Could not reach the blockchain node', 'danger'); }

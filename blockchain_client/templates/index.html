@@ -22,6 +22,9 @@
             <div class="row"><label class="col-sm-2">Issuer Name:</label>
                 <div class="col-sm-10"><input type="text" name="issuer_name" class="form-control" placeholder="e.g. Cisco Academy"></div></div>
             <br>
+            <div class="row"><label class="col-sm-2">Node admin key:</label>
+                <div class="col-sm-10"><input type="password" id="admin_key" class="form-control" placeholder="held by the node operator"></div></div>
+            <br>
             <div class="text-center"><input type="button" id="register_issuer" class="btn btn-primary" value="Register Issuer"></div>
         </form>
         <br>
@@ -41,6 +44,7 @@
     $('#register_issuer').click(function () {
         $.ajax({
             url: NODE_URL + '/issuers/register', type: 'POST', dataType: 'json',
+            headers: {'X-Admin-Key': $('#admin_key').val()},
             data: $('#issuer_form').serialize() + '&issuer_public_key=' + encodeURIComponent($('#public_key').val().trim()),
             success: function (r) { notify('#result', r.message, 'success'); },
             error: function (xhr) { notify('#result', errorText(xhr, 'Could not register issuer'), 'danger'); }
