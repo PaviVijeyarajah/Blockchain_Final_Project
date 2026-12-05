@@ -2,31 +2,31 @@ from flask import Flask, request, jsonify, render_template
 from time import time
 from flask_cors import CORS
 from collections import OrderedDict
-import binascii
-import Crypto
-from Crypto.PublicKey import RSA
-from Crypto.Signature import PKCS1_v1_5
-from Crypto.Hash import SHA
 from uuid import uuid4
-import json
-import hashlib
-import requests
 from urllib.parse import urlparse
+import binascii
+import hashlib
+import json
+import requests
+from Crypto.PublicKey import RSA
+from Crypto.Signature import pkcs1_15
+from Crypto.Hash import SHA256
 
-MINING_SENDER = "The Blockchain"
-MINING_REWARD = 1
-MINING_DIFFICULTY = 2
+MINING_DIFFICULTY = 2          # block hash must start with "00"
+GENESIS_HASH = '0' * 64
 
 
 class Blockchain:
+    """Certificate registry. Each record stores only the SHA-256 hash of a certificate
+    (name, number, recipient, expiry), signed by the issuer. Actions: 'issue' or 'revoke'."""
 
     def __init__(self):
-        self.transactions = []
+        self.records = []        # pending (unmined) records
         self.chain = []
         self.nodes = set()
+        self.issuers = {}        # issuer public key -> issuer name (accredited issuers)
         self.node_id = str(uuid4()).replace('-', '')
-        # Create the genesis block
-        self.create_block(0, '00')
+        self.create_block(0, GENESIS_HASH)
 
     def register_node(self, node_url):
         parsed_url = urlparse(node_url)
@@ -38,123 +38,124 @@ class Blockchain:
             raise ValueError('Invalid URL')
 
     def create_block(self, nonce, previous_hash):
-        """
-        Add a block of transactions to the blockchain
-        """
         block = {'block_number': len(self.chain) + 1,
                  'timestamp': time(),
-                 'transactions': self.transactions,
+                 'records': self.records,
                  'nonce': nonce,
                  'previous_hash': previous_hash}
-
-        # Reset the current list of transactions
-        self.transactions = []
+        self.records = []
         self.chain.append(block)
         return block
 
-    def verify_transaction_signature(self, sender_public_key, signature, transaction):
-        public_key = RSA.importKey(binascii.unhexlify(sender_public_key))
-        verifier = PKCS1_v1_5.new(public_key)
-        h = SHA.new(str(transaction).encode('utf8'))
-        try:
-            verifier.verify(h, binascii.unhexlify(signature))
-            return True
-        except ValueError:
-            return False
-
-    @staticmethod
-    def valid_proof(transactions, last_hash, nonce, difficulty=MINING_DIFFICULTY):
-        guess = (str(transactions) + str(last_hash) + str(nonce)).encode('utf8')
-        h = hashlib.new('sha256')
-        h.update(guess)
-        guess_hash = h.hexdigest()
-        return guess_hash[:difficulty] == '0' * difficulty
-
-    def proof_of_work(self):
-        last_block = self.chain[-1]
-        last_hash = self.hash(last_block)
-        nonce = 0
-        while self.valid_proof(self.transactions, last_hash, nonce) is False:
-            nonce += 1
-
-        return nonce
-
+    # ---------- hashing / proof of work ----------
     @staticmethod
     def hash(block):
-        # We must to ensure that the Dictionary is ordered, otherwise we'll get inconsistent hashes
         block_string = json.dumps(block, sort_keys=True).encode('utf8')
-        h = hashlib.new('sha256')
-        h.update(block_string)
-        return h.hexdigest()
+        return hashlib.sha256(block_string).hexdigest()
+
+    @staticmethod
+    def valid_proof(records, last_hash, nonce, difficulty=MINING_DIFFICULTY):
+        guess = (json.dumps(records, sort_keys=True) + str(last_hash) + str(nonce)).encode('utf8')
+        return hashlib.sha256(guess).hexdigest()[:difficulty] == '0' * difficulty
+
+    def proof_of_work(self):
+        last_hash = self.hash(self.chain[-1])
+        nonce = 0
+        while not self.valid_proof(self.records, last_hash, nonce):
+            nonce += 1
+        return nonce
+
+    # ---------- digital signatures ----------
+    @staticmethod
+    def signed_message(issuer_public_key, cert_hash, action):
+        return json.dumps({'issuer_public_key': issuer_public_key,
+                           'cert_hash': cert_hash,
+                           'action': action}, sort_keys=True)
+
+    def verify_signature(self, issuer_public_key, signature, cert_hash, action):
+        try:
+            key = RSA.import_key(binascii.unhexlify(issuer_public_key))
+            h = SHA256.new(self.signed_message(issuer_public_key, cert_hash, action).encode('utf8'))
+            pkcs1_15.new(key).verify(h, binascii.unhexlify(signature))
+            return True
+        except (ValueError, TypeError):
+            return False
+
+    # ---------- records ----------
+    def find(self, cert_hash, action, pending=False):
+        """Return (record, block) for a mined record; (record, None) if only pending."""
+        for block in self.chain:
+            for r in block['records']:
+                if r['cert_hash'] == cert_hash and r['action'] == action:
+                    return r, block
+        if pending:
+            for r in self.records:
+                if r['cert_hash'] == cert_hash and r['action'] == action:
+                    return r, None
+        return None, None
+
+    def submit_record(self, issuer_public_key, cert_hash, action, signature):
+        if action not in ('issue', 'revoke'):
+            return False, 'Unknown action'
+        if len(cert_hash) != 64:
+            return False, 'Invalid certificate hash'
+        if issuer_public_key not in self.issuers:
+            return False, 'Issuer is not registered'
+        if not self.verify_signature(issuer_public_key, signature, cert_hash, action):
+            return False, 'Invalid signature'
+
+        if action == 'issue':
+            if self.find(cert_hash, 'issue', pending=True)[0]:
+                return False, 'This certificate is already recorded'
+        else:
+            original = self.find(cert_hash, 'issue')[0]
+            if not original:
+                return False, 'Certificate not found on the blockchain'
+            if original['issuer_public_key'] != issuer_public_key:
+                return False, 'Only the original issuer can revoke a certificate'
+            if self.find(cert_hash, 'revoke', pending=True)[0]:
+                return False, 'This certificate is already revoked'
+
+        self.records.append(OrderedDict({
+            'issuer_public_key': issuer_public_key,
+            'cert_hash': cert_hash,
+            'action': action,
+            'signature': signature
+        }))
+        return True, 'Record will be added to Block ' + str(len(self.chain) + 1)
+
+    # ---------- validation / consensus ----------
+    def valid_chain(self, chain):
+        last_block = chain[0]
+        for block in chain[1:]:
+            if block['previous_hash'] != self.hash(last_block):
+                return False
+            if not self.valid_proof(block['records'], block['previous_hash'], block['nonce']):
+                return False
+            for r in block['records']:
+                if not self.verify_signature(r['issuer_public_key'], r['signature'], r['cert_hash'], r['action']):
+                    return False
+            last_block = block
+        return True
 
     def resolve_conflicts(self):
-        neighbours = self.nodes
         new_chain = None
-
         max_length = len(self.chain)
-        for node in neighbours:
+        for node in self.nodes:
             response = requests.get('http://' + node + '/chain')
             if response.status_code == 200:
                 length = response.json()['length']
                 chain = response.json()['chain']
-
                 if length > max_length and self.valid_chain(chain):
                     max_length = length
                     new_chain = chain
-
         if new_chain:
             self.chain = new_chain
             return True
-
         return False
 
-    def valid_chain(self, chain):
-        last_block = chain[0]
-        current_index = 1
 
-        while current_index < len(chain):
-            block = chain[current_index]
-            if block['previous_hash'] != self.hash(last_block):
-                return False
-
-            transactions = block['transactions'][:-1]
-            transaction_elements = ['sender_public_key', 'recipient_public_key', 'amount']
-            transactions = [OrderedDict((k, transaction[k]) for k in transaction_elements) for transaction in
-                            transactions]
-
-            if not self.valid_proof(transactions, block['previous_hash'], block['nonce'], MINING_DIFFICULTY):
-                return False
-
-            last_block = block
-            current_index += 1
-
-        return True
-
-    def submit_transaction(self, sender_public_key, recipient_public_key, signature, amount):
-        transaction = OrderedDict({
-            'sender_public_key': sender_public_key,
-            'recipient_public_key': recipient_public_key,
-            'amount': amount
-        })
-
-        # Reward for mining a block
-        if sender_public_key == MINING_SENDER:
-            self.transactions.append(transaction)
-            return len(self.chain) + 1
-        else:
-            # Transaction from wallet to another wallet
-            signature_verification = self.verify_transaction_signature(sender_public_key, signature, transaction)
-            if signature_verification:
-                self.transactions.append(transaction)
-                return len(self.chain) + 1
-            else:
-                return False
-
-
-# Instantiate the Blockchain
 blockchain = Blockchain()
-
-# Instantiate the Node
 app = Flask(__name__)
 CORS(app)
 
@@ -169,116 +170,106 @@ def configure():
     return render_template('./configure.html')
 
 
-@app.route('/transactions/get', methods=['GET'])
-def get_transactions():
-    transactions = blockchain.transactions
-    response = {'transactions': transactions}
-    return jsonify(response), 200
+@app.route('/records/get', methods=['GET'])
+def get_records():
+    return jsonify({'records': blockchain.records}), 200
+
+
+@app.route('/records/new', methods=['POST'])
+def new_record():
+    values = request.form
+    required = ['issuer_public_key', 'cert_hash', 'action', 'signature']
+    if not all(k in values for k in required):
+        return jsonify({'message': 'Missing values'}), 400
+    ok, message = blockchain.submit_record(values['issuer_public_key'], values['cert_hash'],
+                                           values['action'], values['signature'])
+    return jsonify({'message': message}), (201 if ok else 406)
+
+
+@app.route('/issuers/register', methods=['POST'])
+def register_issuer():
+    name = request.form.get('issuer_name', '').strip()
+    key = request.form.get('issuer_public_key', '').strip()
+    if not name or not key:
+        return jsonify({'message': 'Issuer name and public key are required'}), 400
+    try:
+        RSA.import_key(binascii.unhexlify(key))
+    except (ValueError, TypeError):
+        return jsonify({'message': 'Invalid public key'}), 400
+    blockchain.issuers[key] = name
+    return jsonify({'message': 'Issuer "' + name + '" registered'}), 201
 
 
 @app.route('/chain', methods=['GET'])
 def get_chain():
-    response = {
-        'chain': blockchain.chain,
-        'length': len(blockchain.chain)
-    }
-
-    return jsonify(response), 200
+    return jsonify({'chain': blockchain.chain,
+                    'length': len(blockchain.chain),
+                    'issuers': blockchain.issuers}), 200
 
 
 @app.route('/mine', methods=['GET'])
 def mine():
-    # We run the proof of work algorithm
+    if not blockchain.records:
+        return jsonify({'message': 'No pending records. Issue a certificate before mining.'}), 400
     nonce = blockchain.proof_of_work()
-
-    blockchain.submit_transaction(sender_public_key=MINING_SENDER,
-                                  recipient_public_key=blockchain.node_id,
-                                  signature='',
-                                  amount=MINING_REWARD)
-
-    last_block = blockchain.chain[-1]
-    previous_hash = blockchain.hash(last_block)
+    previous_hash = blockchain.hash(blockchain.chain[-1])
     block = blockchain.create_block(nonce, previous_hash)
-
-    response = {
-        'message': 'New block created',
-        'block_number': block['block_number'],
-        'transactions': block['transactions'],
-        'nonce': block['nonce'],
-        'previous_hash': block['previous_hash'],
-    }
-    return jsonify(response), 200
+    return jsonify({'message': 'New block created',
+                    'block_number': block['block_number'],
+                    'records': block['records'],
+                    'nonce': block['nonce'],
+                    'previous_hash': block['previous_hash']}), 200
 
 
-@app.route('/transactions/new', methods=['POST'])
-def new_transaction():
-    values = request.form
-    required = ['confirmation_sender_public_key', 'confirmation_recipient_public_key', 'transaction_signature',
-                'confirmation_amount']
-    if not all(k in values for k in required):
-        return 'Missing values', 400
+@app.route('/certificates/lookup', methods=['GET'])
+def lookup():
+    h = request.args.get('hash', '')
+    issued, block = blockchain.find(h, 'issue', pending=True)
+    if not issued:
+        return jsonify({'status': 'not_found'}), 200
+    if block is None:
+        return jsonify({'status': 'pending'}), 200
+    revoked = blockchain.find(h, 'revoke')[0]
+    return jsonify({'status': 'revoked' if revoked else 'found',
+                    'issuer': blockchain.issuers.get(issued['issuer_public_key'], 'Unknown issuer'),
+                    'block_number': block['block_number'],
+                    'recorded_at': block['timestamp']}), 200
 
-    transaction_results = blockchain.submit_transaction(values['confirmation_sender_public_key'],
-                                                        values['confirmation_recipient_public_key'],
-                                                        values['transaction_signature'],
-                                                        values['confirmation_amount'])
-    if transaction_results == False:
-        response = {'message': 'Invalid transaction/signature'}
-        return jsonify(response), 406
-    else:
-        response = {'message': 'Transaction will be added to the Block ' + str(transaction_results)}
-        return jsonify(response), 201
+
+@app.route('/validate', methods=['GET'])
+def validate():
+    ok = blockchain.valid_chain(blockchain.chain)
+    return jsonify({'valid': ok,
+                    'message': 'Blockchain is valid' if ok else 'Blockchain has been tampered with!'}), 200
 
 
 @app.route('/nodes/get', methods=['GET'])
 def get_nodes():
-    nodes = list(blockchain.nodes)
-    response = {'nodes': nodes}
-    return jsonify(response), 200
+    return jsonify({'nodes': list(blockchain.nodes)}), 200
 
 
 @app.route('/nodes/resolve', methods=['GET'])
 def consensus():
     replaced = blockchain.resolve_conflicts()
-
     if replaced:
-        response = {
-            'message': 'Our chain was replaced',
-            'new_chain': blockchain.chain
-        }
-    else:
-        response = {
-            'message': 'Our chain is authoritative',
-            'chain': blockchain.chain
-        }
-    return jsonify(response), 200
+        return jsonify({'message': 'Our chain was replaced', 'new_chain': blockchain.chain}), 200
+    return jsonify({'message': 'Our chain is authoritative', 'chain': blockchain.chain}), 200
 
 
 @app.route('/nodes/register', methods=['POST'])
 def register_node():
-    values = request.form
-    # 127.0.0.1:5002,127.0.0.1:5003, 127.0.0.1:5004
-    nodes = values.get('nodes').replace(' ', '').split(',')
-
+    nodes = request.form.get('nodes')
     if nodes is None:
         return 'Error: Please supply a valid list of nodes', 400
-
-    for node in nodes:
+    for node in nodes.replace(' ', '').split(','):
         blockchain.register_node(node)
-
-    response = {
-        'message': 'Nodes have been added',
-        'total_nodes': [node for node in blockchain.nodes]
-    }
-    return jsonify(response), 200
+    return jsonify({'message': 'Nodes have been added',
+                    'total_nodes': list(blockchain.nodes)}), 200
 
 
 if __name__ == '__main__':
     from argparse import ArgumentParser
-
     parser = ArgumentParser()
     parser.add_argument('-p', '--port', default=5001, type=int, help="port to listen to")
     args = parser.parse_args()
-    port = args.port
-
-    app.run(host='127.0.0.1', port=port, debug=True)
+    app.run(host='127.0.0.1', port=args.port, debug=True)

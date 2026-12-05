@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="container">
+    <div class="text-center card-body">
+        <h4 class="card-title">View Certificate Records</h4>
+        <p class="card-text">Enter a blockchain node URL to list every issue and revoke record on its chain.</p>
+    </div>
+    <div class="alert alert-secondary">
+        <div class="row"><label class="col-sm-2">Node URL:</label>
+            <div class="col-sm-10"><input type="text" id="node_url" class="form-control" value="{{ node_url }}"></div></div><br>
+        <div class="text-center"><input type="button" id="view_records" class="btn btn-primary btn-lg" value="View Records"></div>
+    </div>
+    <div id="result"></div>
+    <table id="records_table" class="table table-striped table-bordered" cellspacing="0" width="100%"></table>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+    $('#view_records').click(function () {
+        $.ajax({
+            url: $('#node_url').val() + '/chain', type: 'GET',
+            success: function (response) {
+                let rows = [], count = 1;
+                let options = {year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'};
+                response.chain.forEach(function (block) {
+                    block.records.forEach(function (r) {
+                        rows.push([count++, r.action, response.issuers[r.issuer_public_key] || r.issuer_public_key,
+                                   r.cert_hash, new Date(block.timestamp * 1000).toLocaleString('en-US', options),
+                                   block.block_number]);
+                    });
+                });
+                $('#records_table').DataTable({
+                    destroy: true, data: rows,
+                    columns: [{title: '#'}, {title: 'Action'}, {title: 'Issuer'}, {title: 'Certificate Hash'},
+                              {title: 'Timestamp'}, {title: 'Block'}],
+                    columnDefs: [{targets: [3], render: $.fn.dataTable.render.ellipsis(25)}]
+                });
+            },
+            error: function () { notify('#result', 'Could not reach the blockchain node', 'danger'); }
+        });
+    });
+</script>
+{% endblock %}

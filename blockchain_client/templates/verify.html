@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="container">
+    <div class="text-center card-body">
+        <h4 class="card-title">Verify a Certificate</h4>
+        <p class="card-text">Enter the details exactly as printed on the certificate. The hash is recomputed and looked up on the blockchain.</p>
+    </div>
+    <div class="alert alert-secondary">
+        <form id="verify_form">
+            <div class="row"><label class="col-sm-3">Certificate Name</label>
+                <div class="col-sm-9"><input type="text" name="name" class="form-control"></div></div><br>
+            <div class="row"><label class="col-sm-3">Certificate Number</label>
+                <div class="col-sm-9"><input type="text" name="number" class="form-control"></div></div><br>
+            <div class="row"><label class="col-sm-3">Recipient</label>
+                <div class="col-sm-9"><input type="text" name="recipient" class="form-control"></div></div><br>
+            <div class="row"><label class="col-sm-3">Expiry Date</label>
+                <div class="col-sm-9"><input type="date" name="expiry" class="form-control"></div></div><br>
+            <div class="text-center"><input type="button" id="verify_button" class="btn btn-primary btn-lg" value="Verify"></div>
+        </form>
+    </div>
+    <div id="result"></div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+    const outcomes = {
+        found:     ['success', 'VALID: this certificate is recorded on the blockchain.'],
+        expired:   ['warning', 'EXPIRED: the certificate is genuine but past its expiry date.'],
+        revoked:   ['danger',  'REVOKED: the issuer has revoked this certificate.'],
+        pending:   ['warning', 'PENDING: recorded but not yet mined into a block.'],
+        not_found: ['danger',  'NOT FOUND: no matching certificate. The details may be wrong or forged.']
+    };
+    $('#verify_button').click(function () {
+        $.ajax({
+            url: '/verify/certificate', type: 'POST', dataType: 'json', data: $('#verify_form').serialize(),
+            success: function (r) {
+                let o = outcomes[r.status], text = o[1] + ' Hash: ' + r.hash;
+                if (r.issuer) { text += ' Issuer: ' + r.issuer + '. Block: ' + r.block_number + '.'; }
+                notify('#result', text, o[0]);
+            },
+            error: function (xhr) { notify('#result', errorText(xhr, 'Verification failed'), 'danger'); }
+        });
+    });
+</script>
+{% endblock %}

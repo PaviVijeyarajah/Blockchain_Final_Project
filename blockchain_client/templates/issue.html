@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="container">
+    <div class="text-center card-body">
+        <h4 class="card-title">Issue or Revoke a Certificate</h4>
+        <p class="card-text">Only the SHA-256 hash of the certificate is stored on the blockchain, signed with the issuer's private key.</p>
+    </div>
+    <div class="alert alert-secondary">
+        <form id="record_form">
+            <div class="row"><label class="col-sm-3">Action</label>
+                <div class="col-sm-9"><select name="action" class="form-control">
+                    <option value="issue">Issue certificate</option>
+                    <option value="revoke">Revoke certificate</option></select></div></div><br>
+            <div class="row"><label class="col-sm-3">Issuer Public Key</label>
+                <div class="col-sm-9"><input type="text" name="issuer_public_key" class="form-control"></div></div><br>
+            <div class="row"><label class="col-sm-3">Issuer Private Key</label>
+                <div class="col-sm-9"><input type="password" name="issuer_private_key" class="form-control"></div></div><br>
+            <div class="row"><label class="col-sm-3">Certificate Name</label>
+                <div class="col-sm-9"><input type="text" name="name" class="form-control" placeholder="e.g. CCNA"></div></div><br>
+            <div class="row"><label class="col-sm-3">Certificate Number</label>
+                <div class="col-sm-9"><input type="text" name="number" class="form-control"></div></div><br>
+            <div class="row"><label class="col-sm-3">Recipient</label>
+                <div class="col-sm-9"><input type="text" name="recipient" class="form-control"></div></div><br>
+            <div class="row"><label class="col-sm-3">Expiry Date</label>
+                <div class="col-sm-9"><input type="date" name="expiry" class="form-control"></div></div><br>
+            <div class="text-center"><input type="button" id="submit_record" class="btn btn-primary btn-lg" value="Sign and Submit"></div>
+        </form>
+    </div>
+    <div id="result"></div>
+</div>
+{% endblock %}
+{% block script %}
+<script>
+    $('#submit_record').click(function () {
+        $.ajax({
+            url: '/generate/record', type: 'POST', dataType: 'json', data: $('#record_form').serialize(),
+            success: function (r) {
+                $.ajax({
+                    url: NODE_URL + '/records/new', type: 'POST', dataType: 'json',
+                    data: {issuer_public_key: r.record.issuer_public_key, cert_hash: r.record.cert_hash,
+                           action: r.record.action, signature: r.signature},
+                    success: function (res) { notify('#result', res.message + '. Certificate hash: ' + r.record.cert_hash, 'success'); },
+                    error: function (xhr) { notify('#result', errorText(xhr, 'The node rejected the record'), 'danger'); }
+                });
+            },
+            error: function (xhr) { notify('#result', errorText(xhr, 'Could not sign the record'), 'danger'); }
+        });
+    });
+</script>
+{% endblock %}
