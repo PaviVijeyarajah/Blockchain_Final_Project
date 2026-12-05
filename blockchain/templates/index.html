@@ -29,10 +29,6 @@
         </div></div></div>
         <table id="pending_table" class="table table-bordered" cellspacing="0" width="100%"></table>
         <div class="text-center">
-            <div class="form-inline justify-content-center mb-3">
-                <label class="mr-2" for="admin_key">Node admin key:</label>
-                <input type="password" id="admin_key" class="form-control" placeholder="needed to mine">
-            </div>
             <input type="button" id="mine_button" class="btn btn-primary btn-lg" value="Mine">
             <input type="button" id="validate_button" class="btn btn-success btn-lg" value="Validate Chain">
         </div>
@@ -101,7 +97,7 @@
             });
 
             $('#mine_button').click(function () {
-                $.ajax({url: '/mine', type: 'GET', headers: {'X-Admin-Key': $('#admin_key').val()},
+                $.ajax({url: '/mine', type: 'GET',
                     success: function () { window.location.reload(); },
                     error: function (xhr) { notify((xhr.responseJSON || {}).message || 'Mining failed', false); }});
             });

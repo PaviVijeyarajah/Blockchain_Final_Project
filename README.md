@@ -41,13 +41,18 @@ The research proposal argues for a permissioned chain run by certificate vendors
 | Action | Who can do it |
 |---|---|
 | Add an `issue` / `revoke` record | Any accredited issuer, proved by an RSA signature |
-| Register an accredited issuer, mine a block, add a peer node | A node operator holding the node's **admin key** |
+| Register an accredited issuer on a node | The node operator, who holds the node's **admin key** |
+| Mine a block, add a peer (`host:port`) | Anyone (mining only packages records that already passed the signature and issuer checks) |
 | Read the chain, look up or verify a certificate | Anyone |
 
 Every node validates independently: a record is checked when it arrives (signature, accredited issuer,
 issue/revoke rules) and a whole chain is checked before it is adopted (genesis block, numbering, hash links,
 proof of work, every signature, and a replay of all issue/revoke rules). A node adopts the longest valid chain
 from a registered peer when `/nodes/resolve` is called (the **Refresh Blockchain** button in the node UI).
+
+**Issuer trust is local, as with Blockcerts.** Each node has its own list of accredited issuers and a peer can
+never add to it. A chain containing a record from an issuer this node has not registered is rejected, so
+register the same issuers on every node.
 
 ## Run it
 
@@ -74,7 +79,7 @@ The chain is held in memory, so restarting a node starts a new chain.
 1. Client → **Issuer Wallet** → *Generate Wallet*; save both keys. Enter an issuer name and the node's admin key and
    click *Register Issuer*.
 2. Client → **Issue / Revoke** → paste the keys, fill in the certificate, *Sign and Submit*.
-3. Node UI → enter the admin key → **Mine**.
+3. Node UI → **Mine** (no key needed).
 4. Client → **Verify Certificate** → enter the same details: VALID. Change one letter: NOT FOUND.
 5. Issue / Revoke → action *Revoke* → submit → mine → Verify now shows REVOKED.
 6. Node UI → **Validate Chain**. To see tamper detection, change a record in a running node's chain (see
@@ -85,12 +90,15 @@ The chain is held in memory, so restarting a node starts a new chain.
 ```bash
 python blockchain/blockchain.py -p 5001 --admin-key demo
 python blockchain/blockchain.py -p 5002 --admin-key demo
-curl -X POST localhost:5001/nodes/register -H "X-Admin-Key: demo" -d nodes=127.0.0.1:5002
-curl -X POST localhost:5002/nodes/register -H "X-Admin-Key: demo" -d nodes=127.0.0.1:5001
+curl -X POST localhost:5001/nodes/register -d nodes=127.0.0.1:5002
+curl -X POST localhost:5002/nodes/register -d nodes=127.0.0.1:5001
 ```
 
-Issue and mine on node 5001, then call `curl localhost:5002/nodes/resolve` (or press **Refresh Blockchain** in
-node 5002's UI). Node 5002 validates the longer chain, adopts it, and merges the issuer registry it came with.
+Register the issuer on **both** nodes (client → Issuer Wallet, point it at each node in turn, or `curl -X POST
+localhost:500X/issuers/register -H "X-Admin-Key: demo" -d issuer_name=... -d issuer_public_key=...`).
+Issue and mine on node 5001 only, then call `curl localhost:5002/nodes/resolve` (or press **Refresh Blockchain**
+in node 5002's UI). Node 5002 validates the longer chain against its own issuer list and adopts it.
+If it had not registered the issuer, it would reject the chain.
 
 ## Tests
 
@@ -98,7 +106,7 @@ node 5002's UI). Node 5002 validates the longer chain, adopts it, and merges the
 python -m pytest tests -v
 ```
 
-86 automated tests. See [TESTING.md](TESTING.md) for what is covered and the manual UI run.
+94 automated tests. See [TESTING.md](TESTING.md) for what is covered and the manual UI run.
 
 ## Project layout
 
@@ -114,6 +122,10 @@ docs/screenshots/      screenshots from the test run
 * The client signs on the server side of a local web app, so the issuer's private key is typed into a form.
   A real deployment would sign in the issuer's own system or an HSM and never expose the key to a browser.
 * One shared admin key per consortium is a simplification. A real network would use per-node identities.
+* `/mine` and `/nodes/register` are open, so anyone who can reach a node could spam mining or point it at any
+  `host:port` (it only accepts `host:port`, no URLs or paths). Nodes run on 127.0.0.1 for the demo.
+* Nodes do not relay blocks, so if two nodes both mine, the longer chain wins and the other's blocks are lost.
+  Mine on one node and resolve on the others.
 * Nodes do not relay records or blocks to each other and do not save the chain to disk: a node pulls a longer
   chain from its peers on request, and a restarted node starts empty.
 * Proof of work at difficulty 2 is only a lightweight tamper-evidence cost, not a defence against a determined
@@ -122,7 +134,3 @@ docs/screenshots/      screenshots from the test run
 * Personal data is never stored, but the hash of low-entropy details could be guessed. Including a unique
   certificate number in the hash makes this impractical. Check PIPEDA/GDPR obligations before real use.
 
-## Team contributions
-
-Each member should commit their own work to GitHub from their own account (use branches and pull requests, and
-write meaningful commit messages). The marker checks the commit history for each member's contribution.

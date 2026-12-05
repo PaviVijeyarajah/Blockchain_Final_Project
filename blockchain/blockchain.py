@@ -5,11 +5,14 @@ signed with the issuing organisation's RSA private key. Two actions exist: 'issu
 
 Design (permissioned network):
   * Only accredited issuers (registered by the node operator with the admin key) can add records.
-  * Only node operators (holders of the admin key) can mine blocks, register issuers and add peers.
+  * Only the node operator (holder of the admin key) can register accredited issuers. Each node keeps
+    its own issuer list, as with Blockcerts: peers are never allowed to add issuers to it.
+  * Anyone can mine a block or add a peer: mining only packages records that already passed the checks.
   * Every node independently validates each record it receives (signature, accredited issuer,
     issue/revoke rules) and each chain it adopts (hash links, proof of work, signatures, replayed logic).
   * Consensus: a node adopts the longest *valid* chain offered by a registered peer
-    (call /nodes/resolve on a node to pull from its peers).
+    (call /nodes/resolve on a node to pull from its peers). A chain signed by an issuer this node
+    has not registered is rejected.
 """
 import binascii
 import hashlib
@@ -19,7 +22,6 @@ import os
 import re
 from collections import OrderedDict
 from time import time
-from urllib.parse import urlparse
 from uuid import uuid4
 
 import requests
@@ -33,6 +35,7 @@ MINING_DIFFICULTY = 2          # block proof hash must start with "00"
 GENESIS_HASH = '0' * 64
 ACTIONS = ('issue', 'revoke')
 HASH_RE = re.compile(r'[0-9a-f]{64}')
+PEER_RE = re.compile(r'[A-Za-z0-9.-]+:[0-9]{1,5}')   # host:port only
 PEER_TIMEOUT = 5               # seconds to wait for another node
 DEFAULT_ADMIN_KEY = 'admin'    # demo only; set --admin-key or BLOCKCHAIN_ADMIN_KEY for anything real
 
@@ -48,16 +51,12 @@ class Blockchain:
         self.create_block(0, GENESIS_HASH)
 
     # ---------- nodes ----------
-    def register_node(self, node_url):
-        """Accepts 'http://host:port', 'host:port' or a bare host; stores 'host:port'."""
-        node_url = node_url.strip()
-        if not node_url:
-            raise ValueError('Invalid URL')
-        # urlparse reads 'localhost:5002' as scheme 'localhost', so make the host explicit
-        parsed_url = urlparse(node_url if '//' in node_url else '//' + node_url)
-        if not parsed_url.netloc:
-            raise ValueError('Invalid URL')
-        self.nodes.add(parsed_url.netloc)
+    def register_node(self, node):
+        """Accepts only 'host:port' (e.g. 127.0.0.1:5002). Raises ValueError otherwise."""
+        node = node.strip()
+        if not PEER_RE.fullmatch(node) or not 0 < int(node.rsplit(':', 1)[1]) < 65536:
+            raise ValueError('Peers must be written as host:port')
+        self.nodes.add(node)
 
     # ---------- blocks ----------
     def create_block(self, nonce, previous_hash):
@@ -214,7 +213,7 @@ class Blockchain:
 
     def resolve_conflicts(self):
         """Adopt the longest valid chain held by a registered peer. Returns True if ours was replaced."""
-        best_chain, best_issuers, max_length = None, None, len(self.chain)
+        best_chain, max_length = None, len(self.chain)
         for node in list(self.nodes):
             try:
                 response = requests.get('http://' + node + '/chain', timeout=PEER_TIMEOUT)
@@ -224,16 +223,13 @@ class Blockchain:
                 chain = data['chain']
                 if len(chain) <= max_length:
                     continue
-                # Peers are trusted members of the permissioned network, so their issuer
-                # registry is merged with ours before the chain is checked.
-                merged = {**self.issuers, **data.get('issuers', {})}
             except (requests.RequestException, ValueError, KeyError, TypeError):
                 continue
-            if self.check_chain(chain, merged)[0]:
-                best_chain, best_issuers, max_length = chain, merged, len(chain)
+            if self.check_chain(chain)[0]:      # judged against OUR issuer list only
+                best_chain, max_length = chain, len(chain)
         if not best_chain:
             return False
-        self.chain, self.issuers = best_chain, best_issuers
+        self.chain = best_chain
         # pending records that are now in the chain, or revoke a certificate this chain lacks, are dropped
         issued = {r['cert_hash'] for b in self.chain for r in b['records'] if r['action'] == 'issue'}
         self.records = [r for r in self.records
@@ -301,9 +297,6 @@ def create_app(admin_key=None, difficulty=MINING_DIFFICULTY):
 
     @app.route('/mine', methods=['GET', 'POST'])
     def mine():
-        denied = admin_denied()
-        if denied:
-            return denied
         try:
             block = chain.mine_block()
         except ValueError as e:
@@ -347,9 +340,6 @@ def create_app(admin_key=None, difficulty=MINING_DIFFICULTY):
 
     @app.route('/nodes/register', methods=['POST'])
     def register_node():
-        denied = admin_denied()
-        if denied:
-            return denied
         nodes = request.form.get('nodes')
         if nodes is None:
             return jsonify({'message': 'Please supply a valid list of nodes'}), 400
@@ -360,7 +350,7 @@ def create_app(admin_key=None, difficulty=MINING_DIFFICULTY):
             for node in urls:
                 chain.register_node(node)
         except ValueError:
-            return jsonify({'message': 'Invalid node URL'}), 400
+            return jsonify({'message': 'Peers must be written as host:port'}), 400
         return jsonify({'message': 'Nodes have been added',
                         'total_nodes': sorted(chain.nodes)}), 200
 
@@ -376,7 +366,7 @@ if __name__ == '__main__':
     parser = ArgumentParser()
     parser.add_argument('-p', '--port', default=5001, type=int, help='port to listen to')
     parser.add_argument('--admin-key', default=None,
-                        help='secret needed to mine, register issuers and add peers '
+                        help='secret needed to register issuers '
                              '(or set BLOCKCHAIN_ADMIN_KEY; default "%s" is for demos only)' % DEFAULT_ADMIN_KEY)
     parser.add_argument('--debug', action='store_true', help='run Flask in debug mode')
     args = parser.parse_args()
