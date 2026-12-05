@@ -7,7 +7,7 @@
         <input type="button" id="generate_wallet" class="btn btn-primary btn-lg" value="Generate Wallet">
     </div>
     <div class="row"><label class="col-sm-2">Public Key:</label>
-        <textarea id="public_key" rows="4" class="form-control col-sm-10" readonly></textarea></div>
+        <textarea id="public_key" rows="4" class="form-control col-sm-10"></textarea></div>
     <br>
     <div class="row"><label class="col-sm-2">Private Key:</label>
         <textarea id="private_key" rows="4" class="form-control col-sm-10" readonly></textarea></div>
@@ -19,6 +19,9 @@
     <div class="alert alert-secondary">
         <h5>Register as an accredited issuer</h5>
         <form id="issuer_form">
+            <div class="row"><label class="col-sm-2">Node URL:</label>
+                <div class="col-sm-10"><input type="text" id="register_node_url" class="form-control" value="{{ node_url }}"></div></div>
+            <br>
             <div class="row"><label class="col-sm-2">Issuer Name:</label>
                 <div class="col-sm-10"><input type="text" name="issuer_name" class="form-control" placeholder="e.g. Cisco Academy"></div></div>
             <br>
@@ -42,8 +45,9 @@
         });
     });
     $('#register_issuer').click(function () {
+        const targetNode = $('#register_node_url').val().trim().replace(/\/+$/, '');
         $.ajax({
-            url: NODE_URL + '/issuers/register', type: 'POST', dataType: 'json',
+            url: targetNode + '/issuers/register', type: 'POST', dataType: 'json',
             headers: {'X-Admin-Key': $('#admin_key').val()},
             data: $('#issuer_form').serialize() + '&issuer_public_key=' + encodeURIComponent($('#public_key').val().trim()),
             success: function (r) { notify('#result', r.message, 'success'); },
