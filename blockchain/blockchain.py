@@ -13,6 +13,9 @@ Design (permissioned network):
   * Consensus: a node adopts the longest *valid* chain offered by a registered peer
     (call /nodes/resolve on a node to pull from its peers). A chain signed by an issuer this node
     has not registered is rejected.
+  * Pending records are relayed: a node that accepts a record pushes it to its peers, who validate it
+    again and pass it on. Peers reject duplicates, which is what stops the gossip. After mining, a node
+    asks its peers to run /nodes/resolve.
 """
 import binascii
 import hashlib
@@ -163,6 +166,24 @@ class Blockchain:
         self.records.append(OrderedDict(candidate))
         return True, 'Record will be added to Block ' + str(len(self.chain) + 1)
 
+    def relay_record(self, record):
+        """Push a record we just accepted to every peer. Each peer validates it again and, if it is new
+        to them, relays it on. A peer that already has it answers 406, so the gossip dies out by itself."""
+        data = {k: record[k] for k in ('issuer_public_key', 'cert_hash', 'action', 'signature')}
+        for node in list(self.nodes):
+            try:
+                requests.post('http://' + node + '/records/new', data=data, timeout=PEER_TIMEOUT)
+            except requests.RequestException:
+                continue
+
+    def notify_peers(self):
+        """Tell every peer our chain changed so it pulls it now instead of waiting for a manual refresh."""
+        for node in list(self.nodes):
+            try:
+                requests.get('http://' + node + '/nodes/resolve', timeout=PEER_TIMEOUT)
+            except requests.RequestException:
+                continue
+
     # ---------- validation / consensus ----------
     def check_chain(self, chain, issuers=None):
         """Fully validate a chain. Returns (ok, message).
@@ -270,7 +291,10 @@ def create_app(admin_key=None, difficulty=MINING_DIFFICULTY):
         required = ['issuer_public_key', 'cert_hash', 'action', 'signature']
         if not all(k in values for k in required):
             return jsonify({'message': 'Missing values'}), 400
-        ok, message = chain.submit_record(**{k: values[k] for k in required})
+        record = {k: values[k] for k in required}
+        ok, message = chain.submit_record(**record)
+        if ok:
+            chain.relay_record(record)
         return jsonify({'message': message}), (201 if ok else 406)
 
     @app.route('/issuers/register', methods=['POST'])
@@ -301,6 +325,7 @@ def create_app(admin_key=None, difficulty=MINING_DIFFICULTY):
             block = chain.mine_block()
         except ValueError as e:
             return jsonify({'message': str(e)}), 400
+        chain.notify_peers()
         return jsonify({'message': 'New block created',
                         'block_number': block['block_number'],
                         'records': block['records'],

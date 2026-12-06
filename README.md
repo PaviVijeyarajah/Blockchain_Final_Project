@@ -50,6 +50,11 @@ issue/revoke rules) and a whole chain is checked before it is adopted (genesis b
 proof of work, every signature, and a replay of all issue/revoke rules). A node adopts the longest valid chain
 from a registered peer when `/nodes/resolve` is called (the **Refresh Blockchain** button in the node UI).
 
+Nodes also keep each other up to date: a node that accepts a record pushes it to its peers (which validate it
+again against *their* issuer list and pass it on; a peer that already has it refuses the duplicate, which stops the
+gossip), and after mining a node asks its peers to run `/nodes/resolve`. Peering is one-way, so register each node
+on the other.
+
 **Issuer trust is local, as with Blockcerts.** Each node has its own list of accredited issuers and a peer can
 never add to it. A chain containing a record from an issuer this node has not registered is rejected, so
 register the same issuers on every node.
@@ -106,7 +111,7 @@ If it had not registered the issuer, it would reject the chain.
 python -m pytest tests -v
 ```
 
-94 automated tests. See [TESTING.md](TESTING.md) for what is covered and the manual UI run.
+100 automated tests. See [TESTING.md](TESTING.md) for what is covered and the manual UI run.
 
 ## Project layout
 
@@ -124,10 +129,9 @@ docs/screenshots/      screenshots from the test run
 * One shared admin key per consortium is a simplification. A real network would use per-node identities.
 * `/mine` and `/nodes/register` are open, so anyone who can reach a node could spam mining or point it at any
   `host:port` (it only accepts `host:port`, no URLs or paths). Nodes run on 127.0.0.1 for the demo.
-* Nodes do not relay blocks, so if two nodes both mine, the longer chain wins and the other's blocks are lost.
-  Mine on one node and resolve on the others.
-* Nodes do not relay records or blocks to each other and do not save the chain to disk: a node pulls a longer
-  chain from its peers on request, and a restarted node starts empty.
+* If two nodes mine at the same moment, the longer chain wins and the other's blocks are lost.
+* Relaying and announcing are synchronous (5 s timeout per peer), and a node that was offline does not catch up on
+  pending records. Nodes do not save the chain to disk: a restarted node starts empty and pulls the chain on resolve.
 * Proof of work at difficulty 2 is only a lightweight tamper-evidence cost, not a defence against a determined
   attacker. A production permissioned chain would use a vote-based consensus (e.g. PBFT or Raft).
 * Consensus replaces the whole chain, not individual blocks, and has no fork-choice beyond length.
