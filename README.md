@@ -1,140 +1,81 @@
-# Professional Certificate Registry on a Blockchain
+# Certificate Registry - Blockchain
 
-A blockchain that lets organisations issue professional certificates and lets anyone (an employer,
-say) check whether a certificate is genuine, revoked or expired. Only the **SHA-256 hash** of each
-certificate goes on the chain, never the personal details.
+A small semi-permissioned blockchain for professional certificates. Organisations issue and revoke certificates,
+and anyone (such as an employer) can check whether one is valid. Only the 'SHA-256 hash' of each certificate
+is stored on the chain.
 
-This is the implementation for the research proposal "verify professional certificates by storing a
-hash of each certificate's name, number, recipient and expiry".
+It has two Flask apps:
 
-## How it works
+* Node (`blockchain/`, port 5001): holds the chain, validates records, mines blocks, syncs with peer nodes.
+* Client (`blockchain_client/`, port 8000): issuer wallet, issue/revoke form, verification, record viewer.
 
-```
- Issuer (client app)                       Node (blockchain)                    Employer (client app)
- ────────────────────                      ──────────────────                   ─────────────────────
- name, number, recipient, expiry
-   └─ SHA-256 ─► cert_hash
-   └─ RSA-sign(issuer key, hash, action) ─► check signature + accredited issuer
-                                            check issue/revoke rules
-                                            pending ─► mined into a block (proof of work)
-                                                                                 re-enter the details
-                                                                                   └─ SHA-256 ─► hash ─► lookup
-                                                                                 VALID / EXPIRED / REVOKED / NOT FOUND
-```
+# How it works
 
-* **Hash:** `SHA-256` over name, number, recipient and expiry. Change any single character and the hash,
-  and therefore the lookup, no longer matches. A certificate claimed by someone else fails because the
-  recipient is part of the hash.
-* **Digital signature:** `RSA-2048` with PKCS#1 v1.5 / SHA-256. A record is only accepted if it is signed by
-  an accredited issuer's key. A signature for `issue` cannot be reused as `revoke`.
-* **Blockchain:** blocks hold records, a nonce and the previous block's hash. Proof of work needs a block proof
-  hash starting with `00` (`MINING_DIFFICULTY`).
-* **Revocation:** an issuer can revoke only certificates it issued. A typo is fixed by revoking the wrong
-  record and issuing the corrected one (the corrected details give a different hash).
-* **Expiry:** checked by the client when verifying. A certificate that is genuine but past its expiry date
-  shows as EXPIRED.
+1. The certificate's name, number, recipient and expiry date (`YYYY-MM-DD`) are hashed with SHA-256.
+   Change one character and the hash no longer matches.
+2. The issuer signs the hash and the action (`issue` or `revoke`) with an RSA-2048 key.
+3. The node accepts the record only if the issuer is registered on that node and the signature is valid.
+   Only the original issuer can revoke, and only after the certificate has been mined into a block.
+4. Mine packages pending records into a block (proof of work: block hash starts with `00`).
+5. Verification re-hashes the details and looks them up. The result is one of:
+   `VALID`, `EXPIRED`, `REVOKED` (wins over expired), `PENDING` (not mined yet) or `NOT FOUND`.
 
-### Permissioned network
+Nodes check every record and every chain they receive. They push new records to their peers, ask peers to
+sync after mining, and adopt the longest *valid* chain. Each node keeps its own issuer list, so register the
+same issuers on every node.
 
-The research proposal argues for a permissioned chain run by certificate vendors, and the code follows it:
-
-| Action | Who can do it |
-|---|---|
-| Add an `issue` / `revoke` record | Any accredited issuer, proved by an RSA signature |
-| Register an accredited issuer on a node | The node operator, who holds the node's **admin key** |
-| Mine a block, add a peer (`host:port`) | Anyone (mining only packages records that already passed the signature and issuer checks) |
-| Read the chain, look up or verify a certificate | Anyone |
-
-Every node validates independently: a record is checked when it arrives (signature, accredited issuer,
-issue/revoke rules) and a whole chain is checked before it is adopted (genesis block, numbering, hash links,
-proof of work, every signature, and a replay of all issue/revoke rules). A node adopts the longest valid chain
-from a registered peer when `/nodes/resolve` is called (the **Refresh Blockchain** button in the node UI).
-
-Nodes also keep each other up to date: a node that accepts a record pushes it to its peers (which validate it
-again against *their* issuer list and pass it on; a peer that already has it refuses the duplicate, which stops the
-gossip), and after mining a node asks its peers to run `/nodes/resolve`. Peering is one-way, so register each node
-on the other.
-
-**Issuer trust is local, as with Blockcerts.** Each node has its own list of accredited issuers and a peer can
-never add to it. A chain containing a record from an issuer this node has not registered is rejected, so
-register the same issuers on every node.
-
-## Run it
+# Run it
 
 Requires Python 3.9+.
 
 ```bash
 pip install -r requirements.txt
 
-# terminal 1: blockchain node (port 5001)
+# terminal 1: node
 python blockchain/blockchain.py -p 5001 --admin-key MY_SECRET
 
-# terminal 2: web client (port 8000)
+# terminal 2: client
 python blockchain_client/blockchain_client.py -p 8000 --node http://127.0.0.1:5001
 ```
 
-* Node UI: <http://127.0.0.1:5001> (pending records, chain, issuers, mine, validate) and `/configure` (peers)
+* Node UI: <http://127.0.0.1:5001> (pending records, chain, issuers, Mine, Validate Chain). Peers are added
+  at `/configure`.
 * Client UI: <http://127.0.0.1:8000>
 
-Without `--admin-key` the node uses the demo key `admin` and prints a warning.
-The chain is held in memory, so restarting a node starts a new chain.
+The admin key comes from `--admin-key`, then the `BLOCKCHAIN_ADMIN_KEY` environment variable, then the demo
+default `admin`.
 
-### Demo script
+# Demo
 
-1. Client → **Issuer Wallet** → *Generate Wallet*; save both keys. Enter an issuer name and the node's admin key and
-   click *Register Issuer*.
-2. Client → **Issue / Revoke** → paste the keys, fill in the certificate, *Sign and Submit*.
-3. Node UI → **Mine** (no key needed).
-4. Client → **Verify Certificate** → enter the same details: VALID. Change one letter: NOT FOUND.
-5. Issue / Revoke → action *Revoke* → submit → mine → Verify now shows REVOKED.
-6. Node UI → **Validate Chain**. To see tamper detection, change a record in a running node's chain (see
-   `tests/test_node.py`) and validate again.
+1. Client, Issuer Wallet: Generate Wallet and save both keys. Enter an issuer name and the node's admin
+   key, then *Register Issuer*.
+2. Issue / Revoke: paste the keys, fill in the certificate, 'Sign and Submit'.
+3. Node UI: click 'Mine'.
+4. Verify Certificate: enter the same details and you get VALID. Change one letter and you get NOT FOUND.
+5. Revoke the certificate, mine again, and Verify shows REVOKED.
 
-### Two nodes
+# Two nodes
 
 ```bash
 python blockchain/blockchain.py -p 5001 --admin-key demo
 python blockchain/blockchain.py -p 5002 --admin-key demo
+
+# below is optional can peer via GUI as well
 curl -X POST localhost:5001/nodes/register -d nodes=127.0.0.1:5002
 curl -X POST localhost:5002/nodes/register -d nodes=127.0.0.1:5001
 ```
 
-Register the issuer on **both** nodes (client → Issuer Wallet, point it at each node in turn, or `curl -X POST
-localhost:500X/issuers/register -H "X-Admin-Key: demo" -d issuer_name=... -d issuer_public_key=...`).
-Issue and mine on node 5001 only, then call `curl localhost:5002/nodes/resolve` (or press **Refresh Blockchain**
-in node 5002's UI). Node 5002 validates the longer chain against its own issuer list and adopts it.
-If it had not registered the issuer, it would reject the chain.
+Register the issuer on both nodes (use the Issuer Wallet page with each node's URL). Issue and mine on 5001
+and 5002 picks it up automatically. To sync by hand, call `localhost:5002/nodes/resolve` or press
+'Refresh Blockchain' in its UI.
 
-## Tests
+# Limitations (demo scope)
 
-```bash
-python -m pytest tests -v
-```
-
-100 automated tests. See [TESTING.md](TESTING.md) for what is covered and the manual UI run.
-
-## Project layout
-
-```
-blockchain/            node: blockchain.py, templates/ (node UI), static/
-blockchain_client/     client: blockchain_client.py, templates/ (wallet, issue, verify, view), static/
-tests/                 pytest suite (node, client, multi-node)
-docs/screenshots/      screenshots from the test run
-```
-
-## Known limitations (demo scope)
-
-* The client signs on the server side of a local web app, so the issuer's private key is typed into a form.
-  A real deployment would sign in the issuer's own system or an HSM and never expose the key to a browser.
-* One shared admin key per consortium is a simplification. A real network would use per-node identities.
-* `/mine` and `/nodes/register` are open, so anyone who can reach a node could spam mining or point it at any
-  `host:port` (it only accepts `host:port`, no URLs or paths). Nodes run on 127.0.0.1 for the demo.
-* If two nodes mine at the same moment, the longer chain wins and the other's blocks are lost.
-* Relaying and announcing are synchronous (5 s timeout per peer), and a node that was offline does not catch up on
-  pending records. Nodes do not save the chain to disk: a restarted node starts empty and pulls the chain on resolve.
-* Proof of work at difficulty 2 is only a lightweight tamper-evidence cost, not a defence against a determined
-  attacker. A production permissioned chain would use a vote-based consensus (e.g. PBFT or Raft).
-* Consensus replaces the whole chain, not individual blocks, and has no fork-choice beyond length.
-* Personal data is never stored, but the hash of low-entropy details could be guessed. Including a unique
-  certificate number in the hash makes this impractical. Check PIPEDA/GDPR obligations before real use.
-
+* The issuer's private key is typed into a web form. A real system would sign in the issuer's own system or an HSM.
+* Plain HTTP, no client login, one shared admin key, nodes listen on `127.0.0.1` only.
+* Nothing is saved to disk. A restarted node loses its chain, issuers and peers. Re-register issuers and
+  peers, then resolve.
+* Proof of work at difficulty 2 is only a light tamper-evidence cost. If two nodes mine at once, the longer
+  chain wins and the other's blocks are lost.
+* Hashes of low-entropy details could be guessed, so keep the unique certificate number in the hash. Check
+  PIPEDA/GDPR before real use.
